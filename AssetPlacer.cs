@@ -1,0 +1,143 @@
+using BepInEx;
+using BepInEx.Logging;
+using BepInEx.Configuration;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+using System;
+using UnityEngine.SceneManagement;
+using System.Collections.Generic;
+
+namespace AssetPlacer
+{
+    [BepInPlugin(MyPluginInfo.PLUGIN_GUID, MyPluginInfo.PLUGIN_NAME, MyPluginInfo.PLUGIN_VERSION)]
+    public class AssetPlacer : BaseUnityPlugin
+    {
+        public static AssetPlacer Instance { get; private set; } = null!;
+        internal new static ManualLogSource Logger { get; private set; } = null!;
+
+        internal Dictionary<int, string[]> PrefabSettings { get; private set; } = new Dictionary<int, string[]>();
+
+        internal static string objectPrefix = "TBAssetPlacer_";
+
+        internal static List<GameObject> GameObjects { get; private set; } = [];
+
+        private string ContentPath => Path.Combine(Paths.ConfigPath, "AssetBundles");
+
+        private void Awake()
+        {
+            Logger = base.Logger;
+            Instance = this;
+
+            Logger.LogDebug("Content path is: " + ContentPath);
+
+            if (!CreatePaths())
+            {
+                string[] bundleFiles = Directory.GetFiles(ContentPath);
+                Logger.LogDebug("Iterating assets");
+                foreach (string bundleFile in bundleFiles)
+                {
+                    Logger.LogDebug("Iterating... " + bundleFile);
+                    GameObject[] allAssets = AssetBundle.LoadFromFile(Path.Combine(ContentPath, bundleFile)).LoadAllAssets<GameObject>();
+                    Logger.LogDebug("Assets length: " + allAssets.Length.ToString());
+                    foreach (GameObject asset in allAssets)
+                    {
+                        Logger.LogInfo(string.Format("Inserting '{0}' to the GameObjects list.", asset.name));
+                        GameObjects.Add(asset);
+                    }
+                }
+            }
+
+            int value = Config.Bind<int>("General", "PrefabCount", 1, new ConfigDescription("How many prefab configurations should be created?", new AcceptableValueRange<int>(0, 1000), Array.Empty<object>())).Value + 1;
+            for (int i = 1; i < value; i++)
+            {
+                string prefabName = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Name", i.ToString()), "name", string.Format("Name of Prefab {0}. Names of the prefabs can be seen ", i.ToString())).Value;
+                string prefabMoonList = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}SceneList", i.ToString()), "CompanyBuilding", string.Format("Scenes that Prefab {0} should spawn on. ex: (CompanyBuilding, Level2Assurance)", i.ToString())).Value;
+                string prefabPosition = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Position", i.ToString()), "0, 0, 0", string.Format("The position of Prefab {0} (x, y, z)", i.ToString())).Value;
+                string prefabRotation = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Rotation", i.ToString()), "0, 0, 0", string.Format("The rotation of Prefab {0} (x, y, z)", i.ToString())).Value;
+                string prefabScale = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Scale", i.ToString()), "1, 1, 1", string.Format("The scale of Prefab {0} (x, y, z)", i.ToString())).Value;
+                PrefabSettings.Add(i, [prefabName, prefabMoonList, prefabPosition, prefabRotation, prefabScale]);
+            }
+            Logger.LogDebug("GameObjects in array: " + GameObjects.Count().ToString());
+            Logger.LogDebug("PrefabSettings in dictionary: " + PrefabSettings.Count().ToString());
+            if (GameObjects.Count() != 0 || PrefabSettings.Count() != 0)
+            {
+                SceneManager.sceneLoaded += onSceneLoaded;
+                SceneManager.sceneUnloaded += onSceneUnloaded;
+            }
+
+            Logger.LogInfo($"{MyPluginInfo.PLUGIN_GUID} v{MyPluginInfo.PLUGIN_VERSION} has loaded!");
+        }
+
+        private bool CreatePaths()
+        {
+            if (!Directory.Exists(ContentPath))
+            {
+                Directory.CreateDirectory(ContentPath);
+                Logger.LogInfo("AssetBundles directory created.");
+                return true;
+            }
+            return false;
+        }
+
+        private void onSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            Logger.LogDebug("Scene Loaded: " + scene.name);
+            foreach (KeyValuePair<int, string[]> entry in PrefabSettings)
+            {
+                if (entry.Value[1].Contains(scene.name)){
+                    foreach (GameObject g in GameObjects)
+                    {
+                        if (entry.Value[0] == g.name)
+                        {
+                            Quaternion q = Quaternion.identity;
+                            q.eulerAngles = ParseVector3FromString(entry.Value[3]);
+                            GameObject spawnedObject = Instantiate(g, ParseVector3FromString(entry.Value[2]), q);
+                            spawnedObject.transform.localScale = ParseVector3FromString(entry.Value[4]);
+                            spawnedObject.name = objectPrefix + spawnedObject.name;
+                        }
+                    }
+                }
+            }
+        }
+
+        private void onSceneUnloaded(Scene scene)
+        {
+            GameObject[] foundObjects = FindObjectsOfType<GameObject>();
+            foreach (GameObject obj in foundObjects)
+            {
+                if (obj.name.Contains(objectPrefix))
+                {
+                    Logger.LogDebug($"Destroying object: {obj.name}");
+                    Destroy(obj);
+                }
+            }
+        }
+
+        private static Vector3 ParseVector3FromString(string s)
+        {
+            try
+            {
+                string[] temp = s.Split(',');
+                return new Vector3(float.Parse(temp[0].Trim()), float.Parse(temp[1].Trim()), float.Parse(temp[2].Trim()));
+            }
+            catch (IndexOutOfRangeException e)
+            {
+                Logger.LogError("Specified string could not be parsed for a Vector3. Please use the correct format. Example: '-14.6, 4.6, 0' " + e.Message);
+            }
+            catch (ArgumentOutOfRangeException e)
+            {
+                Logger.LogError("Specified string could not be parsed for a Vector3. Please use the correct format. Example: '-14.6, 4.6, 0' " + e.Message);
+            }
+            catch (ArgumentNullException e)
+            {
+                Logger.LogError("ArgumentNullException while trying to parse Vector3. " + e.Message);
+            }
+            catch (FormatException e)
+            {
+                Logger.LogError("FormatException while trying to parse Vector3. " + e.Message);
+            }
+            return new Vector3();
+        }
+    }
+}
