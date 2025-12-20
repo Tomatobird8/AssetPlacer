@@ -22,33 +22,40 @@ namespace AssetPlacer
 
         internal static List<GameObject> GameObjects { get; private set; } = [];
 
-        private string ContentPath => Path.Combine(Paths.ConfigPath, "AssetBundles");
+        private static string contentFolder = "AssetPlacer";
+
+        private string ConfigContentPath => Path.Combine(Paths.ConfigPath, "AssetPlacer");
 
         private void Awake()
         {
             Logger = base.Logger;
             Instance = this;
 
-            Logger.LogDebug("Content path is: " + ContentPath);
+            int value = Config.Bind<int>("General", "PrefabCount", 1, new ConfigDescription("How many prefab configurations should be created?", new AcceptableValueRange<int>(0, 1000), Array.Empty<object>())).Value + 1;
+            bool inConfig = Config.Bind<bool>("General", "UseConfigFolder", true, "Should assets be looked up from the config folder? Creates the folder if doesnt exist yet.").Value;
+            bool inPlugins = Config.Bind<bool>("General", "UsePluginsFolder", true, "Should assets be looked up from the plugins folder?").Value;
+            contentFolder = Config.Bind<string>("General", "FolderName", "AssetPlacer", "Name of folder to look for assets from in plugins.").Value;
 
-            if (!CreatePaths())
+            Logger.LogDebug("ConfigContent path is: " + ConfigContentPath);
+
+            if (inConfig)
             {
-                string[] bundleFiles = Directory.GetFiles(ContentPath);
-                Logger.LogDebug("Iterating assets");
-                foreach (string bundleFile in bundleFiles)
+                if (!CreatePaths(ConfigContentPath))
                 {
-                    Logger.LogDebug("Iterating... " + bundleFile);
-                    GameObject[] allAssets = AssetBundle.LoadFromFile(Path.Combine(ContentPath, bundleFile)).LoadAllAssets<GameObject>();
-                    Logger.LogDebug("Assets length: " + allAssets.Length.ToString());
-                    foreach (GameObject asset in allAssets)
-                    {
-                        Logger.LogInfo(string.Format("Inserting '{0}' to the GameObjects list.", asset.name));
-                        GameObjects.Add(asset);
-                    }
+                    AddAssets(ConfigContentPath);
                 }
             }
 
-            int value = Config.Bind<int>("General", "PrefabCount", 1, new ConfigDescription("How many prefab configurations should be created?", new AcceptableValueRange<int>(0, 1000), Array.Empty<object>())).Value + 1;
+            if (inPlugins)
+            {
+                string[] bundleFolders = Directory.GetDirectories(Paths.PluginPath, contentFolder, SearchOption.AllDirectories);
+                foreach (string folder in bundleFolders)
+                {
+                    Logger.LogDebug($"Adding assets from {folder}");
+                    AddAssets(folder);
+                }
+            }
+
             for (int i = 1; i < value; i++)
             {
                 string prefabName = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Name", i.ToString()), "name", string.Format("Name of Prefab {0}. Names of the prefabs can be seen ", i.ToString())).Value;
@@ -60,7 +67,8 @@ namespace AssetPlacer
             }
             Logger.LogDebug("GameObjects in array: " + GameObjects.Count().ToString());
             Logger.LogDebug("PrefabSettings in dictionary: " + PrefabSettings.Count().ToString());
-            if (GameObjects.Count() != 0 || PrefabSettings.Count() != 0)
+            bool run = (GameObjects.Count() != 0 && PrefabSettings.Count() != 0) && (inConfig || inPlugins);
+            if (run)
             {
                 SceneManager.sceneLoaded += onSceneLoaded;
                 SceneManager.sceneUnloaded += onSceneUnloaded;
@@ -69,11 +77,35 @@ namespace AssetPlacer
             Logger.LogInfo($"{MyPluginInfo.PLUGIN_GUID} v{MyPluginInfo.PLUGIN_VERSION} has loaded!");
         }
 
-        private bool CreatePaths()
+        private void AddAssets(string path)
         {
-            if (!Directory.Exists(ContentPath))
+            try
             {
-                Directory.CreateDirectory(ContentPath);
+                string[] bundleFiles = Directory.GetFiles(path);
+                Logger.LogDebug("Iterating assets");
+                foreach (string bundleFile in bundleFiles)
+                {
+                    Logger.LogDebug("Iterating... " + bundleFile);
+                    GameObject[] allAssets = AssetBundle.LoadFromFile(Path.Combine(path, bundleFile)).LoadAllAssets<GameObject>();
+                    Logger.LogDebug("Assets length: " + allAssets.Length.ToString());
+                    foreach (GameObject asset in allAssets)
+                    {
+                        Logger.LogInfo(string.Format("Inserting '{0}' to the GameObjects list.", asset.name));
+                        GameObjects.Add(asset);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.LogError("There was an exception while trying to iterate through the files to add assets to placeable assets list. " + e.Message);
+            }
+        }
+
+        private bool CreatePaths(string path)
+        {
+            if (!Directory.Exists(path))
+            {
+                Directory.CreateDirectory(path);
                 Logger.LogInfo("AssetBundles directory created.");
                 return true;
             }
