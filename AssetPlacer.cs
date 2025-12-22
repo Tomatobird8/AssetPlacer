@@ -7,6 +7,7 @@ using UnityEngine;
 using System;
 using UnityEngine.SceneManagement;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace AssetPlacer
 {
@@ -16,7 +17,7 @@ namespace AssetPlacer
         public static AssetPlacer Instance { get; private set; } = null!;
         internal new static ManualLogSource Logger { get; private set; } = null!;
 
-        internal Dictionary<int, string[]> PrefabSettings { get; private set; } = new Dictionary<int, string[]>();
+        internal Dictionary<int, string[]> PrefabSettings { get; private set; } = [];
 
         internal static string objectPrefix = "TBAssetPlacer_";
 
@@ -58,11 +59,11 @@ namespace AssetPlacer
 
             for (int i = 1; i < value; i++)
             {
-                string prefabName = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Name", i.ToString()), "name", string.Format("Name of Prefab {0}. Names of the prefabs can be seen ", i.ToString())).Value;
+                string prefabName = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Name", i.ToString()), "name", string.Format("Name of Prefab {0}. Names of the prefabs can be seen ", i.ToString())).Value.Trim();
                 string prefabMoonList = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}SceneList", i.ToString()), "CompanyBuilding", string.Format("Scenes that Prefab {0} should spawn on. ex: (CompanyBuilding, Level2Assurance)", i.ToString())).Value;
-                string prefabPosition = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Position", i.ToString()), "0, 0, 0", string.Format("The position of Prefab {0} (x, y, z)", i.ToString())).Value;
-                string prefabRotation = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Rotation", i.ToString()), "0, 0, 0", string.Format("The rotation of Prefab {0} (x, y, z)", i.ToString())).Value;
-                string prefabScale = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Scale", i.ToString()), "1, 1, 1", string.Format("The scale of Prefab {0} (x, y, z)", i.ToString())).Value;
+                string prefabPosition = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Position", i.ToString()), "0 0 0", string.Format("The position of Prefab {0} (x y z)", i.ToString())).Value.Trim();
+                string prefabRotation = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Rotation", i.ToString()), "0 0 0", string.Format("The rotation of Prefab {0} (x y z)", i.ToString())).Value.Trim();
+                string prefabScale = Config.Bind<string>(string.Format("Prefab{0}", i), string.Format("Prefab{0}Scale", i.ToString()), "1 1 1", string.Format("The scale of Prefab {0} (x y z)", i.ToString())).Value.Trim();
                 PrefabSettings.Add(i, [prefabName, prefabMoonList, prefabPosition, prefabRotation, prefabScale]);
             }
             Logger.LogDebug("GameObjects in array: " + GameObjects.Count().ToString());
@@ -70,8 +71,8 @@ namespace AssetPlacer
             bool run = (GameObjects.Count() != 0 && PrefabSettings.Count() != 0) && (inConfig || inPlugins);
             if (run)
             {
-                SceneManager.sceneLoaded += onSceneLoaded;
-                SceneManager.sceneUnloaded += onSceneUnloaded;
+                SceneManager.sceneLoaded += OnSceneLoaded;
+                SceneManager.sceneUnloaded += OnSceneUnloaded;
             }
 
             Logger.LogInfo($"{MyPluginInfo.PLUGIN_GUID} v{MyPluginInfo.PLUGIN_VERSION} has loaded!");
@@ -112,7 +113,7 @@ namespace AssetPlacer
             return false;
         }
 
-        private void onSceneLoaded(Scene scene, LoadSceneMode mode)
+        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             Logger.LogDebug("Scene Loaded: " + scene.name);
             foreach (KeyValuePair<int, string[]> entry in PrefabSettings)
@@ -122,10 +123,14 @@ namespace AssetPlacer
                     {
                         if (entry.Value[0] == g.name)
                         {
+                            Vector3 pos = ParseVector3FromString(entry.Value[2]);
+                            Vector3 rot = ParseVector3FromString(entry.Value[3]);
+                            Vector3 sca = ParseVector3FromString(entry.Value[4]);
+                            Logger.LogDebug($"Spawnning object {g.name} at {pos}, {rot}, {sca}");
                             Quaternion q = Quaternion.identity;
-                            q.eulerAngles = ParseVector3FromString(entry.Value[3]);
-                            GameObject spawnedObject = Instantiate(g, ParseVector3FromString(entry.Value[2]), q);
-                            spawnedObject.transform.localScale = ParseVector3FromString(entry.Value[4]);
+                            q.eulerAngles = rot;
+                            GameObject spawnedObject = Instantiate(g, pos, q);
+                            spawnedObject.transform.localScale = sca;
                             spawnedObject.name = objectPrefix + spawnedObject.name;
                         }
                     }
@@ -133,7 +138,7 @@ namespace AssetPlacer
             }
         }
 
-        private void onSceneUnloaded(Scene scene)
+        private void OnSceneUnloaded(Scene scene)
         {
             GameObject[] foundObjects = FindObjectsOfType<GameObject>();
             foreach (GameObject obj in foundObjects)
@@ -150,16 +155,16 @@ namespace AssetPlacer
         {
             try
             {
-                string[] temp = s.Split(',');
-                return new Vector3(float.Parse(temp[0].Trim()), float.Parse(temp[1].Trim()), float.Parse(temp[2].Trim()));
+                string[] temp = s.Split(' ');
+                return new Vector3(float.Parse(temp[0].Trim(), CultureInfo.InvariantCulture), float.Parse(temp[1].Trim(), CultureInfo.InvariantCulture), float.Parse(temp[2].Trim(), CultureInfo.InvariantCulture));
             }
             catch (IndexOutOfRangeException e)
             {
-                Logger.LogError("Specified string could not be parsed for a Vector3. Please use the correct format. Example: '-14.6, 4.6, 0' " + e.Message);
+                Logger.LogError("Specified string could not be parsed for a Vector3. Please use the correct format. Example: '-14.6 4.6 0' " + e.Message);
             }
             catch (ArgumentOutOfRangeException e)
             {
-                Logger.LogError("Specified string could not be parsed for a Vector3. Please use the correct format. Example: '-14.6, 4.6, 0' " + e.Message);
+                Logger.LogError("Specified string could not be parsed for a Vector3. Please use the correct format. Example: '-14.6 4.6 0' " + e.Message);
             }
             catch (ArgumentNullException e)
             {
